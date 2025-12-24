@@ -1,0 +1,37 @@
+# Dependencies
+*/node_modules
+node_modules
+
+# Build outputs
+*/dist
+dist
+
+# Turbo
+.turbo
+
+# pnpm
+pnpm-lock.yaml
+
+# System files
+.DS_Store
+
+# Environment
+.env
+.env.local
+.env*.local
+
+# IDE
+.vscode
+.idea
+
+# Logs
+*.log
+logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Coverage
+coverage
+*.lcov
