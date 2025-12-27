@@ -17,9 +17,8 @@ import {
   EdgeChange,
 } from "reactflow";
 import "reactflow/dist/style.css";
-import * as Y from "yjs";
-import { WebsocketProvider } from "y-websocket";
 import Cursor from "./Cursor";
+import { useYjsProvider } from "../hooks/useYjsProvider";
 
 interface NodeData {
   label: string;
@@ -62,53 +61,40 @@ function CanvasContent() {
   );
   const [currentClientId, setCurrentClientId] = useState<number | null>(null);
 
-  const ydoc = useRef<Y.Doc | null>(null);
-  const provider = useRef<WebsocketProvider | null>(null);
+  // 使用自定义的 Yjs Provider Hook
+  const { doc, provider } = useYjsProvider("flow-room", {
+    serverUrl: "ws://localhost:1234",
+    resyncInterval: -1, // 禁用自动重新同步
+  });
+
   const flowRef = useRef<HTMLDivElement>(null);
   const userColor = useRef(generateRandomColor());
-  
+
   // 获取 ReactFlow 实例以访问 viewport
   const reactFlowInstance = useReactFlow();
 
   useEffect(() => {
-    const doc = new Y.Doc();
-    const wsProvider = new WebsocketProvider(
-      "ws://localhost:1234",
-      "flow-room",
-      doc,
-      {
-        // 延迟连接以避免过快重连警告
-        connect: false,
-        // WebSocket 重连配置
-        resyncInterval: -1, // 禁用自动重新同步
-      }
-    );
-    
-    // 手动延迟连接，避免警告
-    setTimeout(() => {
-      wsProvider.connect();
-    }, 50);
-    
+    if (!provider) return;
+
     const nodesMap = doc.getMap("nodes");
     const edgesMap = doc.getMap("edges");
 
-    ydoc.current = doc;
-    provider.current = wsProvider;
+    const clientId = provider.awareness.clientID;
 
-    const clientId = wsProvider.awareness.clientID;
-
-    wsProvider.awareness.setLocalState({
+    provider.awareness.setLocalState({
       cursor: null,
       color: userColor.current,
       clientId: clientId,
     });
 
-    wsProvider.awareness.on("change", () => {
+    const handleAwarenessChange = () => {
       const states = new Map(
-        wsProvider.awareness.getStates() as Map<number, AwarenessState>
+        provider.awareness.getStates() as Map<number, AwarenessState>
       );
       setCursors(states);
-    });
+    };
+
+    provider.awareness.on("change", handleAwarenessChange);
 
     if (nodesMap.size === 0) {
       initialNodes.forEach((node) => {
@@ -154,16 +140,15 @@ function CanvasContent() {
     });
 
     return () => {
-      wsProvider.destroy();
-      doc.destroy();
+      provider.awareness.off("change", handleAwarenessChange);
     };
-  }, [setNodes, setEdges]);
+  }, [doc, provider, setNodes, setEdges]);
 
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {
       onNodesChange(changes);
 
-      if (!ydoc.current) return;
+      if (!doc) return;
 
       changes.forEach((change) => {
         if (change.type === "position") {
@@ -173,29 +158,29 @@ function CanvasContent() {
               ...node,
               position: change.position || node.position,
             };
-            ydoc.current
-              ?.getMap("nodes")
+            doc
+              .getMap("nodes")
               .set(change.id, JSON.parse(JSON.stringify(updatedNode)));
           }
         }
       });
     },
-    [nodes, onNodesChange]
+    [nodes, onNodesChange, doc]
   );
 
   const handleEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
       onEdgesChange(changes);
 
-      if (!ydoc.current) return;
+      if (!doc) return;
 
       changes.forEach((change) => {
         if (change.type === "remove") {
-          ydoc.current?.getMap("edges").delete(change.id);
+          doc.getMap("edges").delete(change.id);
         }
       });
     },
-    [onEdgesChange]
+    [onEdgesChange, doc]
   );
 
   const onConnect = useCallback(
@@ -210,42 +195,45 @@ function CanvasContent() {
         targetHandle: connection.targetHandle || undefined,
       };
 
-      if (ydoc.current) {
-        ydoc.current.getMap("edges").set(newEdge.id, newEdge);
+      if (doc) {
+        doc.getMap("edges").set(newEdge.id, newEdge);
       }
 
       setEdges((eds) => addEdge(connection, eds));
     },
-    [setEdges]
+    [setEdges, doc]
   );
 
-  const handleMouseMove = useCallback((e: React.MouseEvent) => {
-    if (!provider.current?.awareness || !flowRef.current) return;
+  const handleMouseMove = useCallback(
+    (e: React.MouseEvent) => {
+      if (!provider?.awareness || !flowRef.current) return;
 
-    const bounds = flowRef.current.getBoundingClientRect();
-    // 获取相对于容器的坐标
-    const x = e.clientX - bounds.left;
-    const y = e.clientY - bounds.top;
-    
-    // 将屏幕坐标转换为 ReactFlow 的内部坐标（考虑缩放和平移）
-    const flowPosition = reactFlowInstance.screenToFlowPosition({ x, y });
+      const bounds = flowRef.current.getBoundingClientRect();
+      // 获取相对于容器的坐标
+      const x = e.clientX - bounds.left;
+      const y = e.clientY - bounds.top;
 
-    provider.current.awareness.setLocalState({
-      cursor: flowPosition,
-      color: userColor.current,
-      clientId: provider.current.awareness.clientID,
-    });
-  }, [reactFlowInstance]);
+      // 将屏幕坐标转换为 ReactFlow 的内部坐标（考虑缩放和平移）
+      const flowPosition = reactFlowInstance.screenToFlowPosition({ x, y });
+
+      provider.awareness.setLocalState({
+        cursor: flowPosition,
+        color: userColor.current,
+        clientId: provider.awareness.clientID,
+      });
+    },
+    [reactFlowInstance, provider]
+  );
 
   const handleMouseLeave = useCallback(() => {
-    if (!provider.current?.awareness) return;
+    if (!provider?.awareness) return;
 
-    provider.current.awareness.setLocalState({
+    provider.awareness.setLocalState({
       cursor: null,
       color: userColor.current,
-      clientId: provider.current.awareness.clientID,
+      clientId: provider.awareness.clientID,
     });
-  }, []);
+  }, [provider]);
 
   return (
     <div
@@ -272,13 +260,13 @@ function CanvasContent() {
         if (!state.cursor || clientId === currentClientId) {
           return null;
         }
-        
+
         // 将 ReactFlow 内部坐标转换回屏幕坐标
         const screenPosition = reactFlowInstance.flowToScreenPosition({
           x: state.cursor.x,
           y: state.cursor.y,
         });
-        
+
         return (
           <Cursor
             key={clientId}
